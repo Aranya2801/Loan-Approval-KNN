@@ -19,7 +19,7 @@
 
 <br/>
 
-![EDA Dashboard](assets/eda_dashboard.png)
+![EDA Dashboard](eda_dashboard.png)
 
 </div>
 
