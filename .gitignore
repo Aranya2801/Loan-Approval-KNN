@@ -17,8 +17,6 @@ env/
 venv/
 ENV/
 
-# Models (large binary files — regenerate locally)
-models/*.pkl
 
 # Jupyter
 .ipynb_checkpoints/
@@ -43,9 +41,6 @@ logs/
 coverage.xml
 .pytest_cache/
 htmlcov/
-
-# Streamlit
-.streamlit/
 
 # Temp
 *.tmp
