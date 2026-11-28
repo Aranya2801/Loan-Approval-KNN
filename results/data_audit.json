@@ -1,0 +1,21 @@
+{
+  "rows": 226,
+  "unique_feature_points": 130,
+  "duplicate_rows": 96,
+  "exact_duplicate_rows": 88,
+  "points_with_conflicting_labels": 8,
+  "approval_rate": 0.3982,
+  "sheet1_equals_sheet3": true,
+  "sheet2_rows": 223,
+  "sheet2_missing_credit_col": 24,
+  "sheet2_rescaled_corr": 0.999999,
+  "credit_score_range": [
+    84,
+    900
+  ],
+  "existing_loans_range": [
+    0,
+    3
+  ],
+  "noise_ceiling_accuracy": 0.9513
+}

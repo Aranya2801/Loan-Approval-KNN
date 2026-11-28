@@ -1,0 +1,18 @@
+{
+  "scaler": {
+    "MinMaxScaler": 18,
+    "StandardScaler": 2
+  },
+  "k": {
+    "1": 12,
+    "3": 7,
+    "25": 1
+  },
+  "weights": {
+    "uniform": 17,
+    "distance": 3
+  },
+  "p": {
+    "1": 20
+  }
+}
