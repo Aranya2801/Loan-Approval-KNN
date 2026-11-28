@@ -1,25 +1,17 @@
-.PHONY: data train test dashboard api clean
+.PHONY: install test experiments quick clean
 
-data:
-	python3 data/generate_dataset.py
-
-train:
-	python3 src/train.py
+install:
+	pip install -r requirements.txt
 
 test:
-	python3 -m pytest tests/ -v --tb=short
+	python -m pytest -q
 
-dashboard:
-	streamlit run dashboard/app.py
+experiments:
+	python experiments/run_all.py
 
-api:
-	uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
-
-report:
-	python3 src/generate_report.py
+quick:
+	python experiments/run_all.py --quick
 
 clean:
-	find . -type f -name "*.pyc" -delete
-	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
-
-all: data train test
+	find . -name "__pycache__" -type d -prune -exec rm -rf {} +
+	rm -rf .pytest_cache

@@ -1,451 +1,179 @@
-<div align="center">
+# Loan Approval with KNN
 
-# 🏦 Loan Approval KNN
+![tests](https://github.com/Aranya2801/Loan-Approval-KNN/actions/workflows/tests.yml/badge.svg)
 
-### Advanced Machine Learning Pipeline for Loan Approval Prediction
+A small but careful study of k-nearest neighbours on a loan approval dataset: 226 applications, two features (number of existing loans, credit score) and a yes/no label for whether the loan was given.
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.3%2B-F7931E?style=for-the-badge&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
-[![XGBoost](https://img.shields.io/badge/XGBoost-2.0%2B-FF6600?style=for-the-badge)](https://xgboost.readthedocs.io)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.104%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-28%20Passing-brightgreen?style=for-the-badge&logo=pytest)](tests/)
-[![CI/CD](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF?style=for-the-badge&logo=github-actions)](https://github.com/features/actions)
+The dataset is tiny, which is exactly why I found it interesting. With only two features you can plot everything and actually see what the model is doing, and with only 226 rows the usual "just run cross-validation" habits start giving misleading numbers. The questions I wanted to answer:
 
-<br/>
+1. How much does feature scaling matter for KNN here, compared to choosing k?
+2. The data has lots of repeated rows. Does that make standard cross-validation over-optimistic?
+3. After tuning properly, is KNN actually better than simpler models, or does it just look that way?
 
-> **Production-grade loan approval system** combining K-Nearest Neighbors with an ensemble of XGBoost, LightGBM, Random Forest, and Gradient Boosting — featuring a FastAPI REST backend, Streamlit interactive dashboard, SHAP explainability, and a full CI/CD pipeline.
+I also wrote KNN from scratch in numpy (`loanknn/knn.py`) and test it against scikit-learn's implementation, mostly to make sure I understood the details (tie handling, distance weighting with exact matches, Minkowski p).
 
-<br/>
+![data](figures/data_scatter.png)
 
-![EDA Dashboard](eda_dashboard.png)
+## TL;DR
 
-</div>
+- **Scaling is the single biggest decision.** Unscaled KNN peaks at 0.818 accuracy, min-max/standard/robust scaling all reach 0.931. Credit score ranges over ~800 points and existing loans over 3, so without scaling the distance basically ignores the number of loans.
+- **42% of rows are duplicates of another row's features** (130 unique points for 226 rows), and 8 points appear with both labels. With ordinary KFold, ~60% of test rows have an identical twin in the training fold. For k ≥ 3 this inflates accuracy by 1–2.4 points. All results below use grouped CV so the same applicant profile never appears on both sides of a split.
+- **Tuned KNN (nested CV) gets 0.920**, essentially tied with logistic regression (0.920) and random forest (0.924). A corrected resampled t-test finds no significant difference between them (p > 0.78). KNN is clearly better than unscaled KNN, naive Bayes and a depth-3 tree.
+- The best any model could possibly do on this exact data is **0.951** (because of the conflicting duplicates), so the good models are within ~3 points of the ceiling. Most remaining errors are in the 400–460 score band with no existing loans, where the labels are genuinely mixed.
 
----
+## The data
 
-## 📋 Table of Contents
+`data/raw/Loan_Approval_KNN.xlsx` is the original workbook. `data/loans.csv` is the cleaned copy everything runs on.
 
-- [✨ Features](#-features)
-- [🏗️ Architecture](#-architecture)
-- [📊 Dataset](#-dataset)
-- [🚀 Quick Start](#-quick-start)
-- [📈 Model Performance](#-model-performance)
-- [🔍 KNN Deep Dive](#-knn-deep-dive)
-- [🌐 API Reference](#-api-reference)
-- [📱 Dashboard](#-dashboard)
-- [🧪 Testing](#-testing)
-- [🔬 Feature Engineering](#-feature-engineering)
-- [📁 Project Structure](#-project-structure)
-- [🤝 Contributing](#-contributing)
-- [📄 License](#-license)
-
----
-
-## ✨ Features
-
-| Feature | Description |
-|---|---|
-| 🤖 **7 ML Models** | KNN (primary) + XGBoost, LightGBM, RF, GBM, LR, Voting Ensemble |
-| 📊 **5,000 Samples** | Rich synthetic dataset with 25 real-world features |
-| ⚙️ **Auto Feature Engineering** | 10+ derived features including EMI, Risk Score, DTI |
-| ⚖️ **SMOTE-Tomek Balancing** | Handles class imbalance via hybrid resampling |
-| 🧠 **SHAP Explainability** | Per-prediction feature importance explanations |
-| 🌐 **FastAPI REST API** | `/predict`, `/batch_predict`, `/health`, `/model_info` |
-| 📱 **Streamlit Dashboard** | 5-page interactive UI with live predictions & analytics |
-| ✅ **28 Unit Tests** | Full pytest coverage: data, preprocessing, models, assets |
-| 🔄 **CI/CD Pipeline** | GitHub Actions: test → lint → security scan |
-| 🔒 **Input Validation** | Pydantic schemas with field-level validators |
-| 📦 **Batch Prediction** | CSV upload for up to 500 simultaneous predictions |
-| 📉 **Elbow-method KNN** | Automated optimal `k` selection via cross-validated AUC |
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    LOAN APPROVAL KNN v2.0                   │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  📥 Raw CSV Data (5,000 rows, 25 features)                 │
-│       ↓                                                     │
-│  ⚙️  Preprocessing Pipeline                                 │
-│       ├─ Feature Engineering (10+ derived features)        │
-│       ├─ Label Encoding (6 categorical columns)            │
-│       ├─ Robust Scaling                                     │
-│       └─ SMOTE-Tomek Class Balancing                        │
-│       ↓                                                     │
-│  🤖 Model Training Suite                                    │
-│       ├─ KNN (Elbow k-selection, ball_tree, distance-wt)   │
-│       ├─ XGBoost (n=300, lr=0.05)                          │
-│       ├─ LightGBM (n=300, leaves=63)                       │
-│       ├─ Random Forest (n=300, balanced)                    │
-│       ├─ Gradient Boosting (n=200)                         │
-│       ├─ Logistic Regression (baseline)                    │
-│       └─ Voting Ensemble (top-3 soft vote)                 │
-│       ↓                                                     │
-│  📊 Evaluation & Explainability                             │
-│       ├─ ROC-AUC, F1, Precision, Recall, Accuracy         │
-│       ├─ SHAP feature importance                           │
-│       └─ Confusion matrices & PR curves                    │
-│       ↓                                                     │
-│  🌐 Deployment Layer                                        │
-│       ├─ FastAPI REST API (port 8000)                      │
-│       └─ Streamlit Dashboard (port 8501)                   │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 📊 Dataset
-
-A rich, production-grade **synthetic dataset** (`data/loan_approval_dataset.csv`) with **5,000 applications** and **25 features** designed to mirror real-world lending data.
-
-### 📋 Feature Glossary
-
-| Column | Type | Description |
+| column | values | |
 |---|---|---|
-| `Application_ID` | ID | Unique loan application identifier |
-| `Age` | int | Applicant age (21–75) |
-| `Gender` | cat | Male / Female / Non-binary |
-| `Marital_Status` | cat | Single / Married / Divorced / Widowed |
-| `Dependents` | int | Number of financial dependents |
-| `Education` | cat | High School → PhD |
-| `Employment_Status` | cat | Employed / Self-Employed / Part-Time / Unemployed / Retired |
-| `Employment_Years` | float | Years at current job |
-| `Annual_Income` | int | Applicant's annual income ($) |
-| `Co_Applicant_Income` | int | Co-applicant income ($) |
-| `Total_Income` | int | Combined household income |
-| `Bank_Balance` | int | Current bank account balance ($) |
-| `Loan_Amount` | int | Requested loan amount ($) |
-| `Loan_Term_Months` | int | Repayment term in months |
-| `Interest_Rate` | float | Annual interest rate (%) |
-| `Loan_Purpose` | cat | Home / Auto / Personal / Education / Business / Medical |
-| `Property_Area` | cat | Urban / Semi-Urban / Rural |
-| `Collateral_Value` | int | Value of collateral offered ($) |
-| `Credit_Score` | int | FICO-style score (300–850) |
-| `Credit_History_Months` | int | Length of credit history |
-| `Debt_To_Income_Ratio` | float | Annual debt payments / income |
-| `Num_Existing_Loans` | int | Number of active loans |
-| `Previous_Defaults` | int | Count of prior payment defaults |
-| **`Loan_Status`** | **target** | **1 = Approved, 0 = Rejected** |
+| `existing_loans` | 0–3 | number of loans the applicant already has |
+| `credit_score` | 84–900 | |
+| `loan_given` | 0 / 1 | target, 39.8% approved |
 
-> 📥 **Download**: [`data/loan_approval_dataset.csv`](data/loan_approval_dataset.csv) | [`data/loan_approval_dataset.xlsx`](data/loan_approval_dataset.xlsx)
+A few things came up while checking the workbook (`loanknn/data.py::audit`, numbers in `results/data_audit.json`):
 
----
+- Sheets 1 and 3 are identical. Sheet 2 ("Loan Distribution") looks like an older working copy: its "Credit Score" column is actually the score on a different scale (5,000–50,000, correlation 0.99999 with the real one), 24 values in it are missing, it has 223 rows instead of 226, and some labels disagree with sheet 1. I use sheet 1 only.
+- Only 130 distinct (loans, score) pairs. 96 rows repeat an earlier row's features.
+- 8 of those pairs have both labels (e.g. score 439 with no loans appears 9 times: 2 approved, 7 rejected).
 
-## 🚀 Quick Start
+The pattern is easy to see in the scatter plot: with no loans you need roughly 450+, with one loan about 600+, with two about 830+, and nobody with three loans was approved.
 
-### 1. Clone & Install
+## Method
+
+Everything is in `experiments/run_all.py` and is seeded, so the numbers here should reproduce exactly.
+
+**Evaluation.** Stratified *grouped* 5-fold CV repeated 10 times (50 folds), where the group is the (loans, score) pair. The same 50 splits are reused for every model so comparisons are paired.
+
+**Hyper-parameter tuning.** Nested CV. The inner loop (grouped 5-fold) picks scaler ∈ {min-max, standard, none}, k ∈ {1, 3, …, 31}, weights ∈ {uniform, distance} and p ∈ {1, 2}; the outer loop only scores. Reporting the inner-loop best score instead would be biased upward.
+
+**Statistics.** For comparing models I use the Nadeau & Bengio corrected resampled t-test. A plain paired t-test over CV folds is far too confident because training folds overlap; the correction inflates the variance by (1/J + n_test/n_train).
+
+**Metrics.** Accuracy (main), balanced accuracy, ROC-AUC and Brier score (for probability quality).
+
+## Results
+
+### 1. Duplicates and cross-validation leakage
+
+| k | row-level KFold | grouped KFold | difference |
+|---|---|---|---|
+| 1 | 0.912 | 0.931 | −0.018 |
+| 3 | 0.937 | 0.926 | +0.011 |
+| 5 | 0.938 | 0.918 | +0.020 |
+| 9 | 0.895 | 0.871 | +0.024 |
+| 15 | 0.883 | 0.860 | +0.023 |
+
+(min-max scaled KNN, uniform weights)
+
+For k ≥ 3 the usual KFold overstates accuracy by 1–2.4 points because the model gets to "look up" an identical training row. k=1 goes the other way, which surprised me at first. My reading is that the duplicated points are concentrated in the noisy 400–460 band, so copying the label of an exact twin is close to copying a coin flip, while with grouped splits the nearest *different* point is usually on the right side of the boundary. Either way, the row-level numbers are not trustworthy here.
+
+### 2. Scaling vs. choice of k
+
+![k curves](figures/k_vs_accuracy_by_scaler.png)
+
+| | best k | accuracy |
+|---|---|---|
+| no scaling, uniform | 27 | 0.818 |
+| no scaling, distance | 31 | 0.777 |
+| min-max / standard / robust | 1 | 0.931 |
+
+All three scalers give practically the same curve, so *which* scaler doesn't matter much; scaling at all does. Distance weighting helps a lot at large k (it stops far-away neighbours from outvoting near ones) but doesn't change the best result.
+
+Small k wins on scaled data. That makes sense once you look at the plot: the classes are separated by a step-shaped boundary and the clusters at 1–3 loans are small, so a big neighbourhood at those levels pulls in points from the 0-loan row.
+
+### 3. How much should "existing loans" count?
+
+To make the scaling result more concrete I added a weight `w` on the existing-loans axis after min-max scaling (`KNN(feature_weights=[w, 1])`). `w = 1` is plain min-max; `w ≈ 0.004` is mathematically the same as using the raw unscaled features.
+
+![weight](figures/existing_loans_weight.png)
+
+Accuracy climbs steeply between w = 0.01 and w = 0.2 and then flattens out. Once one extra loan counts for roughly 50–200 points of credit score, the neighbourhoods stop crossing between loan levels and adding more weight changes nothing. This also explains why every scaler works equally well: they all put w well inside the plateau.
+
+### 4. Model comparison
+
+Grouped 5-fold × 10 repeats. p-values are corrected resampled t-tests against nested-CV KNN.
+
+| model | accuracy | balanced acc. | ROC-AUC | Brier | p vs tuned KNN |
+|---|---|---|---|---|---|
+| Random forest | 0.924 ± 0.062 | 0.914 | 0.941 | 0.069 | 0.79 |
+| **KNN, nested-CV tuned** | **0.920 ± 0.064** | 0.912 | 0.922 | 0.073 | – |
+| Logistic regression | 0.920 ± 0.046 | 0.907 | 0.960 | 0.081 | 0.98 |
+| KNN k=5, min-max | 0.918 ± 0.064 | 0.909 | 0.941 | 0.071 | 0.89 |
+| SVM (RBF) | 0.877 ± 0.061 | 0.858 | 0.956 | 0.091 | 0.18 |
+| Logistic + one-hot loans | 0.864 ± 0.062 | 0.849 | 0.939 | 0.102 | 0.09 |
+| Decision tree (depth 3) | 0.842 ± 0.069 | 0.846 | 0.891 | 0.127 | 0.01 |
+| KNN k=5, unscaled | 0.810 ± 0.072 | 0.803 | 0.863 | 0.147 | <0.001 |
+| Gaussian NB | 0.789 ± 0.068 | 0.764 | 0.866 | 0.160 | <0.001 |
+| Majority class | 0.602 ± 0.006 | 0.500 | 0.500 | 0.398 | <0.001 |
+
+![comparison](figures/model_comparison.png)
+
+Inside the nested CV, the inner search chose min-max scaling 18/20 times, Manhattan distance (p=1) 20/20, uniform weights 17/20 and k ∈ {1, 3} in 19/20 folds (`results/nested_cv_selected_params.json`), so the tuning is quite stable.
+
+Honest take: on this data KNN is as good as anything else I tried, but not better. Logistic regression has the best ROC-AUC (0.960) and much lower fold-to-fold variance, and it's one line of maths you can explain to someone. Logistic regression doing well with a straight-line boundary also tells you the step-shaped rule in the data is close enough to linear for 226 points. KNN's advantage is that it needs no assumption about that shape, and it gives slightly better calibrated probabilities (Brier 0.073 vs 0.081).
+
+### 5. Decision boundaries
+
+![boundaries](figures/decision_boundaries.png)
+
+This is the figure that made the scaling issue click for me. Unscaled KNN draws almost vertical boundaries – it's effectively a credit-score-only model and approves people with one or two loans and a score of ~550. After min-max scaling, the boundary steps up with each extra loan, which is what the data actually shows. The depth-3 tree misses the 1-loan and 2-loan steps because it spends its splits elsewhere.
+
+## Limitations
+
+- 226 rows and 2 features. The conclusions are about this dataset; I wouldn't claim KNN is or isn't good for credit scoring in general from this.
+- I don't know where the data originally came from or how labels were decided, so I can't tell whether the conflicting duplicates are label noise or real applicants with information that isn't in these two columns.
+- The ± values are standard deviations over the 50 folds, not confidence intervals. Fold scores are correlated, which is why I rely on the corrected t-test rather than on overlapping error bars.
+- A real lending model would need fairness checks, monotonicity constraints (a higher score shouldn't ever lower your chances) and far more features. None of that is in scope here.
+
+## Running it
 
 ```bash
 git clone https://github.com/Aranya2801/Loan-Approval-KNN.git
 cd Loan-Approval-KNN
-pip install -r configs/requirements.txt
+pip install -r requirements.txt
+
+python -m pytest -q                 # 40 tests, ~2 s
+python experiments/run_all.py       # all experiments, ~2 min; writes results/ and figures/
 ```
 
-### 2. Generate Dataset
+`make test`, `make experiments` and `make quick` (fewer repeats, used in CI) do the same.
 
-```bash
-python3 data/generate_dataset.py
-```
-
-### 3. Train All Models
-
-```bash
-python3 src/train.py
-# OR
-make train
-```
-
-### 4. Launch Dashboard
-
-```bash
-streamlit run dashboard/app.py
-# Opens at http://localhost:8501
-```
-
-### 5. Start REST API
-
-```bash
-uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
-# Docs at http://localhost:8000/docs
-```
-
-### 6. Run Tests
-
-```bash
-python3 -m pytest tests/ -v
-# OR
-make test
-```
-
-### Makefile Commands
-
-```bash
-make data      # Generate dataset
-make train     # Train all models
-make test      # Run 28 unit tests
-make dashboard # Launch Streamlit UI
-make api       # Start FastAPI server
-make report    # Regenerate all visualizations
-make all       # data + train + test
-```
-
----
-
-## 📈 Model Performance
-
-### Test Set Results (5,000 samples, 80/10/10 split + SMOTE-Tomek)
-
-| Model | Accuracy | Precision | Recall | F1 Score | ROC-AUC |
-|---|---|---|---|---|---|
-| 🥇 **XGBoost** | **0.8380** | 0.8791 | 0.8894 | **0.8767** | **0.9099** |
-| 🥈 Voting Ensemble | 0.8370 | 0.8798 | 0.8857 | 0.8757 | 0.9113 |
-| 🥉 Gradient Boosting | 0.8340 | 0.8745 | 0.8876 | 0.8729 | 0.9102 |
-| LightGBM | 0.8360 | 0.8738 | 0.8931 | 0.8761 | 0.9064 |
-| Random Forest | 0.8190 | 0.8571 | 0.8876 | 0.8630 | 0.8916 |
-| Logistic Regression | 0.8030 | 0.8370 | 0.8815 | 0.8433 | 0.8843 |
-| **KNN** (k=9) | 0.7260 | 0.7724 | 0.8337 | 0.7724 | 0.8133 |
-
-![Model Comparison](assets/model_comparison.png)
-![ROC Curves](assets/roc_curves.png)
-![Confusion Matrices](assets/confusion_matrices.png)
-
----
-
-## 🔍 KNN Deep Dive
-
-KNN is the **core algorithm** of this project. The implementation features:
-
-### Automated k-Selection via Elbow Method
+Using the classifier on its own:
 
 ```python
-k_range = range(3, 31, 2)
-for k in k_range:
-    knn = KNeighborsClassifier(n_neighbors=k, weights='distance', algorithm='ball_tree')
-    score = cross_val_score(knn, X_train, y_train, cv=5, scoring='roc_auc').mean()
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler
+from loanknn import KNN, load, xy
+
+X, y = xy(load())
+model = make_pipeline(MinMaxScaler(), KNN(k=3, p=1)).fit(X, y)
+model.predict([[0, 620], [2, 600]])   # -> [1, 0]
 ```
 
-![KNN Elbow Curve](assets/knn_elbow_curve.png)
-
-### Configuration Used
-
-```python
-KNeighborsClassifier(
-    n_neighbors=9,      # Auto-selected via elbow method
-    metric='minkowski', # Euclidean distance (p=2)
-    weights='distance', # Closer neighbors weighted higher
-    algorithm='ball_tree', # Efficient for high dimensions
-    n_jobs=-1           # All CPU cores
-)
-```
-
-### Why Distance-Weighted KNN?
-
-Standard KNN gives equal weight to all k neighbors. Distance-weighted KNN gives higher weight to closer neighbors, which:
-- Reduces noise sensitivity
-- Handles boundary cases better
-- Improves AUC by ~3–5% over uniform weighting
-
----
-
-## 🌐 API Reference
-
-The FastAPI server runs at `http://localhost:8000`. Interactive docs at `/docs`.
-
-### `POST /predict`
-
-```bash
-curl -X POST "http://localhost:8000/predict" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "Age": 35, "Gender": "Male", "Marital_Status": "Married",
-    "Dependents": 2, "Education": "Bachelor",
-    "Employment_Status": "Employed", "Employment_Years": 8.0,
-    "Annual_Income": 75000, "Co_Applicant_Income": 25000,
-    "Bank_Balance": 50000, "Loan_Amount": 200000,
-    "Loan_Term_Months": 360, "Interest_Rate": 6.5,
-    "Loan_Purpose": "Home Purchase", "Property_Area": "Urban",
-    "Collateral_Value": 250000, "Credit_Score": 720,
-    "Credit_History_Months": 84, "Debt_To_Income_Ratio": 0.35,
-    "Num_Existing_Loans": 1, "Previous_Defaults": 0
-  }'
-```
-
-**Response:**
-```json
-{
-  "prediction": 1,
-  "label": "Approved",
-  "approval_probability": 0.8732,
-  "rejection_probability": 0.1268,
-  "confidence": 0.8732,
-  "risk_tier": "🟢 Low Risk",
-  "recommendation": "Strong approval candidate. Proceed with standard terms.",
-  "processing_time_ms": 4.2
-}
-```
-
-### Risk Tiers
-
-| Probability | Tier | Action |
-|---|---|---|
-| ≥ 85% | 🟢 Low Risk | Approve — standard terms |
-| 70–85% | 🟡 Moderate Risk | Approve — verify income |
-| 55–70% | 🟠 Elevated Risk | Enhanced due diligence |
-| 40–55% | 🔴 High Risk | Collateral / co-signer |
-| < 40% | ⛔ Very High Risk | Decline |
-
-### All Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/` | API info & endpoint list |
-| `GET` | `/health` | System health check |
-| `GET` | `/model_info` | Model metadata & performance |
-| `POST` | `/predict` | Single loan prediction |
-| `POST` | `/batch_predict` | Bulk predictions (max 500) |
-
----
-
-## 📱 Dashboard
-
-Launch with `streamlit run dashboard/app.py`
-
-### Pages
-
-| Page | Description |
-|---|---|
-| 🏠 **Home & Predict** | Real-time loan decision with probability gauge |
-| 📊 **EDA Dashboard** | Interactive charts, distributions, correlations |
-| 🤖 **Model Comparison** | Side-by-side metrics, ROC, confusion matrices |
-| 📁 **Batch Prediction** | CSV upload for bulk predictions with download |
-| 📈 **Live Analytics** | Real-time dataset statistics and visualizations |
-
----
-
-## 🧪 Testing
-
-```bash
-python3 -m pytest tests/ -v --tb=short
-```
-
-**28 tests across 6 categories:**
+## Project layout
 
 ```
-tests/test_pipeline.py
-  TestDataset         (7 tests)  — shape, types, ranges, approval rate
-  TestPreprocessing   (4 tests)  — feature engineering, scaling, NaN/Inf
-  TestModels          (8 tests)  — existence, predict, predict_proba, determinism
-  TestEdgeCases       (2 tests)  — high-income approval, risky rejection
-  TestSummary         (3 tests)  — JSON keys, AUC thresholds
-  TestAssets          (4 tests)  — all PNG files exist
+loanknn/
+  knn.py            KNN from scratch (sklearn-compatible, optional per-feature weights)
+  data.py           loading, validation, duplicate groups, workbook audit
+  evaluation.py     repeated grouped CV, corrected t-test, noise ceiling
+  plots.py          figures
+experiments/
+  run_all.py        every experiment in this README
+notebooks/
+  01_exploration.ipynb   EDA, duplicate analysis, error analysis
+tests/              pytest suite (incl. equivalence with sklearn's KNeighborsClassifier)
+data/               raw workbook + clean CSV
+results/            JSON outputs of run_all.py
+figures/            PNGs used above
 ```
 
----
+## References
 
-## 🔬 Feature Engineering
+- C. Nadeau and Y. Bengio. *Inference for the Generalization Error.* Machine Learning 52, 2003. (corrected resampled t-test)
+- S. Varma and R. Simon. *Bias in error estimation when using cross-validation for model selection.* BMC Bioinformatics 7, 2006. (why nested CV)
+- T. Cover and P. Hart. *Nearest neighbor pattern classification.* IEEE Trans. Information Theory, 1967.
 
-The preprocessing pipeline derives **10+ features** from raw inputs:
+## License
 
-| Engineered Feature | Formula | Purpose |
-|---|---|---|
-| `EMI` | P × r(1+r)ⁿ / ((1+r)ⁿ-1) | Monthly payment estimate |
-| `EMI_To_Income` | EMI / Total_Income | Affordability ratio |
-| `Loan_To_Income_Ratio` | Loan / Total_Income | Leverage metric |
-| `Collateral_To_Loan` | Collateral / Loan | Security coverage |
-| `Savings_Rate` | Bank_Balance / Income | Financial cushion |
-| `Income_Stability` | Emp_Years × log(Income) | Career stability score |
-| `Risk_Score` | Weighted credit composite | Overall risk index |
-| `Credit_Score_Band` | Binned into 7 bands | Non-linear credit signal |
-| `Has_Collateral` | Binary flag | Secured vs. unsecured |
-| `Loan_Burden_Index` | Loan / (Income × Term_Years) | Annual burden ratio |
-
----
-
-## 📁 Project Structure
-
-```
-Loan-Approval-KNN/
-│
-├── 📊 data/
-│   ├── generate_dataset.py         # Synthetic data generator
-│   ├── loan_approval_dataset.csv   # Main dataset (5,000 rows)
-│   └── loan_approval_dataset.xlsx  # Excel version
-│
-├── 🧠 src/
-│   ├── preprocessing.py            # Feature engineering & scaling pipeline
-│   ├── models.py                   # 7-model training suite
-│   ├── train.py                    # Main training orchestrator
-│   ├── visualizations.py           # Publication-quality plots
-│   ├── explainability.py           # SHAP explainability module
-│   └── generate_report.py          # Full report runner
-│
-├── 🌐 api/
-│   └── app.py                      # FastAPI REST server
-│
-├── 📱 dashboard/
-│   └── app.py                      # Streamlit 5-page dashboard
-│
-├── 🧪 tests/
-│   └── test_pipeline.py            # 28-test pytest suite
-│
-├── 📦 models/                      # Saved .pkl models (auto-generated)
-│   ├── KNN.pkl
-│   ├── XGBoost.pkl
-│   ├── preprocessor.pkl
-│   └── training_summary.json
-│
-├── 🖼️ assets/                      # Generated visualizations
-│   ├── eda_dashboard.png
-│   ├── model_comparison.png
-│   ├── roc_curves.png
-│   ├── confusion_matrices.png
-│   └── knn_elbow_curve.png
-│
-├── ⚙️ configs/
-│   ├── config.yaml                 # Master configuration
-│   └── requirements.txt            # Python dependencies
-│
-├── 🔄 .github/workflows/
-│   └── ci.yml                      # GitHub Actions CI/CD
-│
-├── 📄 LICENSE                      # MIT License
-├── 📋 README.md                    # This file
-├── 🛠️ Makefile                     # Build commands
-└── 📦 setup.py                     # Package setup
-```
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/amazing-feature`
-3. Make changes with tests
-4. Run `make test` — all 28 tests must pass
-5. Submit a Pull Request
-
----
-
-## 📄 License
-
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
-
----
-
-<div align="center">
-
-**Built with ❤️ by [Aranya](https://github.com/Aranya2801)**
-
-⭐ Star this repository if you find it useful!
-
-[![GitHub stars](https://img.shields.io/github/stars/Aranya2801/Loan-Approval-KNN?style=social)](https://github.com/Aranya2801/Loan-Approval-KNN/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/Aranya2801/Loan-Approval-KNN?style=social)](https://github.com/Aranya2801/Loan-Approval-KNN/network)
-
-</div>
+MIT – see [LICENSE](LICENSE).
